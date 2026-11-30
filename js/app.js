@@ -246,6 +246,8 @@ async function render() {
   const top = tabFor(currentRoute);
   for (const a of document.querySelectorAll('.nav a, .side a[data-nav]')) a.classList.toggle('on', a.dataset.nav === top);
   renderSide();
+  document.body.classList.toggle('no-ask', ['r', 'new', 'settings'].includes(currentRoute.name));
+  const abd = $('#ab-date'); if (abd) abd.textContent = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
   if (refocusHomeAdd) { refocusHomeAdd = false; $('#home-add-t')?.focus({ preventScroll: true }); }
   if (refocusInline) { document.querySelector(`form.inline-add[data-module="${refocusInline}"] input`)?.focus({ preventScroll: true }); refocusInline = ''; }
   document.querySelector('.room-switch a.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -530,6 +532,18 @@ function whenLabel(due, t0) {
   return parseDay(due).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
 }
 
+// activity per week for an area, oldest → newest (8 weeks), for the small trend bars
+function roomTrend(room) {
+  const t0 = startOfToday();
+  const weeks = new Array(8).fill(0);
+  const mods = [...room.modules, ...(room.id === 'health' ? ['days', 'habits'] : [])];
+  for (const m of mods) for (const r of db.list(m)) {
+    const ago = Math.floor(diffDays(t0, new Date(r.updatedAt || r.createdAt)) / 7);
+    if (ago >= 0 && ago < 8) weeks[7 - ago]++;
+  }
+  return weeks;
+}
+
 async function viewNow() {
   const t = todayStr();
   const now = new Date();
@@ -543,103 +557,102 @@ async function viewNow() {
   const overdue = rems.filter((x) => x.days < 0);
   const dueToday = rems.filter((x) => x.days === 0);
   const lateTasks = open.filter((r) => r.data.due && r.data.due < t);
-  const todayTasks = open.filter((r) => !r.data.due || r.data.due <= t);
-  const left = todayTasks.length - lateTasks.length + dueToday.length;
+  const todayOpen = open.filter((r) => !r.data.due || r.data.due <= t).length + dueToday.length + overdue.length;
   const lateN = overdue.length + lateTasks.length;
-  const habits = db.list('habits').filter((r) => r.data.active !== false);
   const cal = await gcal.cachedEvents();
-  const setUp = !!(await google.clientId());
+  const setUp = google.isSetUp() || !!(await google.clientId());
   const connected = autosync.connected();
+  const pad2 = (n) => String(n).padStart(2, '0');
 
-  const headline = !left && !lateN
-    ? `All clear. <span class="soft">Nothing due today.</span>`
-    : `${left ? `${plural(left, 'thing')} today.` : 'Nothing else today.'} <span class="soft">${lateN ? `${lateN} overdue.` : 'You’re on track.'}</span>`;
+  // upcoming: calendar events + timed tasks still ahead, soonest first
+  const nowIso = new Date().toISOString();
+  const evs = (cal.events || []).filter((e) => !e.mine && ((e.allDay && (e.start || '') >= t) || (!e.allDay && (e.end || e.start || '') >= nowIso)))
+    .map((e) => ({ at: e.allDay ? `${e.start.slice(0, 10)}T00:00` : e.start, allDay: e.allDay, title: e.title, href: e.link || '#', ext: true }));
+  for (const r of allTasks) if (r.data.time && r.data.status !== 'done' && r.data.due) {
+    const at = new Date(`${r.data.due}T${r.data.time}`);
+    if (at >= now) evs.push({ at: at.toISOString(), allDay: false, title: r.data.title, href: `#/r/${r.id}` });
+  }
+  evs.sort((x, y) => new Date(x.at) - new Date(y.at));
+  const next = evs.slice(0, 4);
+  const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const nextLabel = (e) => {
+    const d = new Date(e.at); const dd = diffDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), t0);
+    const day = dd === 0 ? '' : dd === 1 ? 'TMRW ' : `${d.toLocaleDateString('en-IN', { weekday: 'short' }).toUpperCase()} `;
+    return e.allDay ? (dd === 0 ? 'TODAY' : day.trim()) : `${day}${hhmm(d)}`;
+  };
 
-  // things to do: overdue reminders, then tasks (late first), then what you ticked off today
+  // 24-hour bar: past hours bright, hours with something on them in lime
+  const busy = new Set(evs.filter((e) => !e.allDay && new Date(e.at).toDateString() === now.toDateString()).map((e) => new Date(e.at).getHours()));
+  const hours = Array.from({ length: 24 }, (_, h) => `<i class="${busy.has(h) ? 'on' : h <= now.getHours() ? 'past' : ''}${h % 6 === 0 ? ' major' : ''}"></i>`).join('');
+  const firstToday = next.find((e) => !e.allDay && new Date(e.at).toDateString() === now.toDateString());
+
+  // to do rows
   const rows = [];
   for (const x of [...overdue, ...dueToday]) {
     const room = roomOf(x.r.module);
-    rows.push({ k: `0${x.days}`, html: `<li class="td-row">
-      <a class="td-ring" href="#/r/${x.r.id}" aria-label="Open ${esc(titleOf(x.r))}"></a>
-      <a class="td-main" href="#/r/${x.r.id}"><span class="td-title">${esc(titleOf(x.r))} · ${esc(x.label.toLowerCase())}</span><span class="td-meta"><span class="${x.days < 0 ? 'late-t' : ''}">${x.days < 0 ? `${-x.days}D LATE` : 'TODAY'}</span><i>/</i>${esc(room ? room.name : MODULE[x.r.module].name)}</span></a>
-      <span class="td-dot" style="--c:${colorOf(x.r.module)}"></span></li>` });
+    rows.push(`<li class="sg-row"><a class="sg-box ring" href="#/r/${x.r.id}" aria-label="Open ${esc(titleOf(x.r))}"></a>
+      <a class="sg-main" href="#/r/${x.r.id}"><span class="sg-title">${esc(titleOf(x.r))} · ${esc(x.label)}</span><span class="sg-src">${esc((room ? room.name : MODULE[x.r.module].name).toUpperCase())}</span></a>
+      <span class="sg-when ${x.days < 0 ? 'hot' : ''}">${x.days < 0 ? `${-x.days}D LATE` : 'TODAY'}</span></li>`);
   }
   const taskRow = (r, done) => {
-    const src = r.data.gcalEvent && r.data.time ? 'Google Calendar' : r.data.gtask ? 'Google Tasks' : r.data.fromEvent ? 'Calendar' : r.data.gcalPending ? 'Calendar · waiting' : r.data.gtaskPending ? 'Google Tasks · waiting' : 'Tasks';
-    const w = r.data.time && (!r.data.due || r.data.due === t) ? r.data.time : r.data.time ? `${whenLabel(r.data.due, t0)} ${r.data.time}` : whenLabel(r.data.due, t0);
-    return `<li class="td-row ${done ? 'done' : ''}">
-      <button type="button" class="td-check" data-action="task-toggle" data-id="${r.id}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(titleOf(r))}">${done ? icon('check', 13) : ''}</button>
-      <a class="td-main" href="#/r/${r.id}"><span class="td-title">${esc(titleOf(r))}</span><span class="td-meta"><span class="${w.endsWith('LATE') && !done ? 'late-t' : ''}">${done ? 'DONE' : w}</span><i>/</i>${esc(src)}</span></a>
-      <span class="td-dot" style="--c:${(ROOM[r.data.area] && ROOM[r.data.area].color) || 'var(--accent)'}"></span></li>`;
+    const src = r.data.gcalEvent && r.data.time ? 'GOOGLE CALENDAR' : r.data.gtask ? 'GOOGLE TASKS' : r.data.fromEvent ? 'CALENDAR' : r.data.gcalPending ? 'CALENDAR · WAITING' : r.data.gtaskPending ? 'GOOGLE TASKS · WAITING' : 'TASKS';
+    let w = whenLabel(r.data.due, t0);
+    if (r.data.time) w = !r.data.due || r.data.due === t ? r.data.time : `${w} ${r.data.time}`;
+    return `<li class="sg-row ${done ? 'done' : ''}">
+      <button type="button" class="sg-box" data-action="task-toggle" data-id="${r.id}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(titleOf(r))}"></button>
+      <a class="sg-main" href="#/r/${r.id}"><span class="sg-title">${esc(titleOf(r))}</span><span class="sg-src">${esc(src)}</span></a>
+      <span class="sg-when ${w.endsWith('LATE') && !done ? 'hot' : ''}">${done ? 'DONE' : esc(w)}</span></li>`;
   };
-  for (const r of open.sort((a, b) => `${a.data.due || t} ${a.data.time || '99'}`.localeCompare(`${b.data.due || t} ${b.data.time || '99'}`))) rows.push({ k: `1${r.data.due || t}`, html: taskRow(r, false) });
-  for (const r of doneToday) rows.push({ k: '9', html: taskRow(r, true) });
-  const openCount = allTasks.filter((r) => r.data.status !== 'done').length;
-
-  // calendar: next two events still to come
-  const nowIso = new Date().toISOString();
-  const upcoming = (cal.events || []).filter((e) => !e.mine && ((e.allDay && (e.start || '') >= t) || (!e.allDay && (e.end || e.start || '') >= nowIso))).slice(0, 2);
-  const evCard = (e) => {
-    const day = (e.start || '').slice(0, 10);
-    const dd = diffDays(parseDay(day), t0);
-    const time = e.allDay ? 'All day' : new Date(e.start).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
-    return `<a class="ev-card" href="${esc(e.link || '#')}" target="_blank" rel="noopener"><b>${esc(time)}</b><span>${esc(e.title)}</span><em>${dd === 0 ? 'TODAY' : dd === 1 ? 'TOMORROW' : esc(fmtDay(day).toUpperCase())}</em></a>`;
-  };
-  const calBlock = !setUp ? '' : !connected && !cal.at
-    ? `<button type="button" class="ev-connect" data-action="google-connect">${icon('cal', 18)}<span><b>Connect Google</b><em>Calendar, Tasks, Gmail and Drive, in one tap</em></span>${icon('chev', 16)}</button>`
-    : upcoming.length ? `<div class="ev-grid">${upcoming.map(evCard).join('')}</div>` : '<p class="muted small">Nothing coming up on your calendar.</p>';
+  for (const r of open.sort((x, y) => `${x.data.due || t} ${x.data.time || '99'}`.localeCompare(`${y.data.due || t} ${y.data.time || '99'}`))) rows.push(taskRow(r, false));
+  for (const r of doneToday) rows.push(taskRow(r, true));
 
   const brief = localBrief();
-  const mailCount = (await gmail.suggestions()).length;
-  gmailCount = mailCount;
-  const habitsDone = habits.filter((h) => (h.data.log || {})[t]).length;
-
-  const tile = (room, i) => {
+  const cells = ROOMS.map((room) => {
     const [big, fact] = roomBig(room);
     const late = roomReminders(room).some((x) => x.days < 0);
-    return `<a class="big-tile" href="#/room/${room.id}" style="--c:${room.color}">
-      <span class="bt-head"><span class="bt-num">${String(i + 1).padStart(2, '0')}</span>${icon('arrow-ne', 16)}</span>
-      <span class="bt-body"><b>${esc(big)}</b><span class="${late ? 'late-t' : ''}">${esc(fact)}</span><strong><i class="bt-dot"></i>${esc(room.name)}</strong></span>
+    const tr = roomTrend(room); const max = Math.max(1, ...tr);
+    return `<a class="sg-cell" href="#/room/${room.id}">
+      <span class="sg-cell-top"><span>${esc(room.name.toUpperCase())}</span>${late ? '<b>LATE</b>' : ''}</span>
+      <span class="sg-big">${esc(big)}</span>
+      <span class="sg-fact">${esc(fact)}</span>
+      <span class="sg-bars" aria-hidden="true">${tr.map((v, i) => `<i class="${i === 7 ? 'now' : ''}" style="height:${Math.max(2, Math.round((v / max) * 100))}%"></i>`).join('')}</span>
     </a>`;
-  };
+  }).join('');
 
-  return `<header class="top home-top">
-    <div class="kicker">${esc(now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase())}</div>
-    <h1>${headline}</h1>
-  </header>
+  return `<section class="sg-hero" aria-label="Today">
+    <div class="sg-count">
+      <span class="sg-n">${pad2(todayOpen)}</span>
+      <span class="sg-n-labels"><span>OPEN TODAY</span>${lateN ? `<span class="hot">${pad2(lateN)} LATE</span>` : '<span>ON TRACK</span>'}</span>
+    </div>
+    <div class="sg-day">
+      <div class="sg-hours" aria-hidden="true">${hours}</div>
+      <div class="sg-hours-legend"><span>00</span><span>NOW ${hhmm(now)}${firstToday ? ` · NEXT ${hhmm(new Date(firstToday.at))}` : ''}</span><span>24</span></div>
+    </div>
+  </section>
 
-  <div class="home-cols">
-    <section class="block todo" aria-label="Things to do">
-      <div class="label-row"><span class="label">Things to do</span>${setUp ? `<span class="sync-chip"><i></i>${connected ? 'Google Tasks · Calendar' : 'Google not connected'}</span>` : ''}</div>
-      <div class="todo-card">
-        <form class="todo-add" data-form="home-add" autocomplete="off">
-          <span class="td-plus" aria-hidden="true">+</span>
-          <label class="sr-only" for="home-add-t">New task</label>
-          <input id="home-add-t" name="t" type="text" placeholder="Add a task… press Enter" enterkeyhint="done">
-        </form>
-        ${rows.length ? `<ul class="td-list">${rows.map((x) => x.html).join('')}</ul>` : '<p class="td-empty">Nothing to do today. Add something above.</p>'}
-        <a class="td-all" href="#/m/tasks"><span>All tasks · ${openCount} open</span>${icon('chev', 14)}</a>
-      </div>
+  <div class="sg-cols">
+    <section class="sg-sec" aria-label="To do">
+      <div class="sg-head"><span>TO DO</span><span>${pad2(rows.length)}</span></div>
+      <ul class="sg-list">${rows.join('')}</ul>
+      <form class="sg-add" data-form="home-add" autocomplete="off">
+        <span class="sg-box dashed" aria-hidden="true">+</span>
+        <label class="sr-only" for="home-add-t">New task</label>
+        <input id="home-add-t" name="t" type="text" placeholder="${setUp ? 'Add a task — with a time it goes to Google Calendar' : 'Add a task'}" enterkeyhint="done">
+      </form>
+      <a class="sg-more" href="#/m/tasks">All tasks ›</a>
     </section>
 
-    <div class="home-side">
-      ${setUp ? `<section class="block" aria-label="Calendar"><div class="label-row"><span class="label">Next on calendar</span>${connected ? '<button type="button" class="link" data-action="google-sync">Sync</button>' : ''}</div>${calBlock}</section>` : ''}
-      <section class="block brief-card" aria-label="This week"><span class="label">This week</span><p>${brief.html}</p></section>
-      ${mailCount ? `<a class="hint-card" href="#/inbox"><span class="dot" style="--c:var(--accent)"></span><span class="t"><b>${plural(mailCount, 'job update')} from Gmail</b><span>Review and add to your applications</span></span>${icon('chev', 16)}</a>` : ''}
-      ${habits.length ? `<section class="block" aria-label="Habits">
-        <div class="label-row"><span class="label">Habits</span><span class="small muted">${habitsDone} of ${habits.length} today</span></div>
-        <div class="habit-row-simple">${habits.map((h) => {
-          const on = !!(h.data.log || {})[t];
-          const st = streak(h.data.log || {});
-          return `<button type="button" class="ring-btn ${on ? 'on' : ''}" data-action="habit" data-id="${h.id}" aria-pressed="${on}" aria-label="${esc(h.data.name)}"><i>${on ? icon('check', 16) : st || ''}</i><span>${esc(h.data.name)}</span></button>`;
-        }).join('')}</div>
-      </section>` : ''}
-    </div>
+    <section class="sg-sec" aria-label="Next">
+      <div class="sg-head"><span>NEXT</span>${setUp ? (connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : '<button type="button" class="sg-link" data-action="google-connect">CONNECT GOOGLE</button>') : ''}</div>
+      ${next.length ? `<ol class="sg-time">${next.map((e, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="sg-t">${esc(nextLabel(e))}</span><i></i><a href="${esc(e.href)}"${e.ext ? ' target="_blank" rel="noopener"' : ''}>${esc(e.title)}</a></li>`).join('')}</ol>` : '<p class="sg-quiet">Nothing scheduled.</p>'}
+      <div class="sg-head sg-head-gap"><span>THIS WEEK</span><button type="button" class="sg-link" data-action="ask-brief">MORE</button></div>
+      <p class="sg-brief">${brief.html}</p>
+    </section>
   </div>
 
-  <section class="block" aria-label="Everything you track">
-    <div class="label-row"><span class="label">Everything you track</span><span class="label">${String(ROOMS.length).padStart(2, '0')}</span></div>
-    <div class="big-tiles">${ROOMS.map(tile).join('')}</div>
+  <section class="sg-sec" aria-label="Everything you track">
+    <div class="sg-head"><span>EVERYTHING YOU TRACK</span><span>${pad2(ROOMS.length)}</span></div>
+    <div class="sg-grid">${cells}</div>
   </section>`;
 }
 
@@ -1311,39 +1324,29 @@ function renderSide() {
   const r = currentRoute;
   const mod = moduleOfRoute(r);
   const activeRoom = r.name === 'room' ? r.parts[0] : (mod && roomOf(mod)?.id) || '';
-  const open = new Set(lsGet('sideOpen', []));
-  if (activeRoom) open.add(activeRoom);
-  const navItem = (href, ic, label, on, extra = '') => `<a class="sd-item ${on ? 'on' : ''}" href="${href}">${icon(ic, 17)}<span>${esc(label)}</span>${extra}</a>`;
-  const mailN = gmailCount;
-  const areas = ROOMS.map((room) => {
-    const late = roomReminders(room).filter((x) => x.days < 0).length;
-    const isOpen = open.has(room.id);
-    const mods = room.modules.map((m) => {
-      const n = db.list(m).length;
-      const on = mod === m;
-      return `<a class="sd-sub ${on ? 'on' : ''}" href="${collectionHref(m)}"><span>${esc(MODULE[m].name)}</span>${n ? `<em>${n}</em>` : ''}</a>`;
-    }).join('');
-    return `<div class="sd-area ${isOpen ? 'open' : ''}" style="--c:${room.color}">
-      <div class="sd-area-row ${activeRoom === room.id && r.name === 'room' ? 'on' : ''}">
-        <a class="sd-area-link" href="#/room/${room.id}"><span class="sd-ico">${icon(room.icon || 'life', 15)}</span><span class="sd-area-name">${esc(room.name)}</span>${late ? `<span class="sd-late">${late}</span>` : ''}</a>
-        <button type="button" class="sd-caret" data-action="side-area" data-room="${room.id}" aria-expanded="${isOpen}" aria-label="Show what's in ${esc(room.name)}">${icon('chev', 14)}</button>
-      </div>
-      <div class="sd-subs">${mods}</div>
-    </div>`;
+  const item = (href, label, on, extra = '') => `<a class="sd-item ${on ? 'on' : ''}" href="${href}"><span class="sd-caret-m" aria-hidden="true">${on ? '&gt;' : ''}</span><span>${esc(label)}</span>${extra}</a>`;
+  const areas = ROOMS.map((room, i) => {
+    const late = roomReminders(room).some((x) => x.days < 0);
+    const [big] = roomBig(room);
+    const on = activeRoom === room.id;
+    return `<a class="sd-sys ${on ? 'on' : ''}" href="#/room/${room.id}"><span class="sd-num">${String(i + 1).padStart(2, '0')}</span><span class="sd-name">${esc(room.name)}</span><span class="sd-val ${late ? 'hot' : ''}">${late ? 'LATE' : esc(big)}</span></a>`;
   }).join('');
   const done = SETUP.filter(setupDone).length;
-  el.innerHTML = `<nav class="sd-nav">
-      ${navItem('#/now', 'now', 'Home', r.name === 'now')}
-      ${navItem('#/plan', 'plan', 'Plan & goals', ['plan', 'progress', 'review'].includes(r.name) || (mod && PLAN_MODULES.includes(mod)))}
-      ${navItem('#/journal', 'mic', 'Journal', r.name === 'journal' || mod === 'journal')}
-      ${navItem('#/inbox', 'mail', 'From Gmail', r.name === 'inbox', mailN ? `<span class="sd-badge">${mailN}</span>` : '')}
-      <button type="button" class="sd-item" data-action="ask-brief">${icon('spark', 17)}<span>Brief me</span></button>
+  const st = sync.getStatus ? sync.getStatus() : null;
+  el.innerHTML = `<a class="sd-brand" href="#/now"><i aria-hidden="true"></i>AI Assistant</a>
+    <nav class="sd-nav" aria-label="Main">
+      ${item('#/now', 'HOME', r.name === 'now')}
+      ${item('#/m/tasks', 'TASKS', mod === 'tasks')}
+      ${item('#/plan', 'PLAN & GOALS', ['plan', 'progress', 'review'].includes(r.name) || (mod && mod !== 'tasks' && PLAN_MODULES.includes(mod)))}
+      ${item('#/journal', 'JOURNAL', r.name === 'journal' || mod === 'journal')}
+      ${item('#/inbox', 'GMAIL', r.name === 'inbox', gmailCount ? `<span class="sd-badge">${gmailCount}</span>` : '')}
     </nav>
-    <div class="sd-label">Areas</div>
-    <div class="sd-areas">${areas}</div>
+    <div class="sd-label">SYSTEMS</div>
+    <div class="sd-systems">${areas}</div>
     <div class="sd-foot">
-      ${done < SETUP.length ? `<a class="sd-setup" href="#/setup"><span>Set up · ${done}/${SETUP.length}</span><span class="sd-bar"><i style="width:${Math.round((done / SETUP.length) * 100)}%"></i></span></a>` : ''}
-      <a class="sd-small" href="#/settings">Settings</a>
+      ${done < SETUP.length ? `<a class="sd-setup" href="#/setup"><span>SET UP · ${done}/${SETUP.length}</span><span class="sd-bar"><i style="width:${Math.round((done / SETUP.length) * 100)}%"></i></span></a>` : ''}
+      <div class="sd-foot-row"><span class="sd-sync"><i data-state="${esc(st?.state || 'off')}"></i>${st?.state === 'ok' ? 'SYNCED' : st?.state === 'busy' ? 'SYNCING' : st?.state === 'error' ? 'SYNC ERROR' : 'LOCAL'}</span>
+      <span class="sd-foot-links"><button type="button" class="sd-small" data-action="theme-cycle">THEME</button><a class="sd-small" href="#/settings">SETTINGS</a></span></div>
     </div>`;
 }
 let gmailCount = 0;
@@ -2020,6 +2023,9 @@ async function openAsk(question) {
   }
 }
 
+// "Due today" → "due today" mid-sentence, but keep acronyms like "PUC expires"
+const softLabel = (l) => l.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase());
+
 // Brief me without any AI service: built from your own dates on the phone
 function localBrief() {
   const t0 = startOfToday();
@@ -2028,9 +2034,9 @@ function localBrief() {
   const late = rems.filter((x) => x.days < 0);
   const week = rems.filter((x) => x.days >= 0 && x.days <= 7);
   const tasksToday = db.list('tasks').filter((r) => r.data.status !== 'done' && (r.data.status === 'today' || (r.data.due && r.data.due <= todayStr())));
-  if (late.length) { lines.push(`<b>${late.length} overdue:</b> ${late.slice(0, 3).map((x) => esc(`${titleOf(x.r)} (${x.label.toLowerCase()})`)).join(', ')}`); ids.push(...late.map((x) => x.r.id)); }
+  if (late.length) { lines.push(`<b>${late.length} overdue:</b> ${late.slice(0, 3).map((x) => esc(`${titleOf(x.r)} (${softLabel(x.label)})`)).join(', ')}`); ids.push(...late.map((x) => x.r.id)); }
   if (tasksToday.length) lines.push(`<b>${plural(tasksToday.length, 'task')} for today.</b>`);
-  if (week.length) { lines.push(`<b>This week:</b> ${week.slice(0, 4).map((x) => esc(`${titleOf(x.r)} ${x.label.toLowerCase()} ${rel(x.days)}`)).join(', ')}`); ids.push(...week.map((x) => x.r.id)); }
+  if (week.length) { lines.push(`<b>This week:</b> ${week.slice(0, 4).map((x) => esc(`${titleOf(x.r)}: ${softLabel(x.label)} ${rel(x.days)}`)).join(', ')}`); ids.push(...week.map((x) => x.r.id)); }
   const stale = db.list('jobs').filter((j) => ['applied', 'screening', 'interview'].includes(j.data.status) && diffDays(t0, parseDay(j.updatedAt.slice(0, 10))) >= 14);
   if (stale.length) { lines.push(`<b>Follow up:</b> ${stale.slice(0, 3).map((j) => esc(titleOf(j))).join(', ')}: no news in 2+ weeks.`); ids.push(...stale.map((j) => j.id)); }
   const quiet = db.list('people').filter((p) => p.data.lastContact && diffDays(t0, parseDay(p.data.lastContact)) >= (Number(p.data.everyWeeks) || 6) * 7);
