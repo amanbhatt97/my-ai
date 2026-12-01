@@ -2138,6 +2138,42 @@ function localBrief() {
   return { html: lines.length ? lines.join('<br>') : 'Nothing urgent this week. Enjoy it.', ids: [...new Set(ids)] };
 }
 
+// ── one-tap add from a link: #add=<compressed records> ─────────────────
+// The data is in the link's fragment, which browsers never send to the server.
+// It's removed from the address bar at once, and nothing is added until you confirm.
+async function takeAddLink() {
+  const m = location.hash.match(/^#add=([A-Za-z0-9_-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + '#/now');
+  let payload;
+  try {
+    const bin = Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const text = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    payload = JSON.parse(text);
+  } catch { toast('That link could not be read.'); return; }
+  const recs = (payload.records || []).filter((r) => r && typeof r.id === 'string' && MODULE[r.module] && r.data && typeof r.data === 'object');
+  if (!recs.length) { toast('That link has nothing to add.'); return; }
+  const by = {};
+  for (const r of recs) by[MODULE[r.module].name] = (by[MODULE[r.module].name] || 0) + 1;
+  const sheet = $('#sheet'); sheet.classList.remove('is-peek');
+  sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Add from link">
+    <div class="grab"></div>
+    <span class="label">Add to your app</span>
+    <h2 class="sheet-title">${esc(payload.title || 'Add these items?')}</h2>
+    <ul class="simple">${Object.entries(by).map(([k, n]) => `<li><div><span>${esc(k)}</span><span class="r">${n}</span></div></li>`).join('')}</ul>
+    <p class="small muted">Items you already have are updated, nothing is duplicated. Only add links you got from your own assistant.</p>
+    <div class="form-actions"><button type="button" class="btn ghost" data-action="close-sheet">Cancel</button><button type="button" class="btn primary" id="add-link-go">Add ${recs.length} items</button></div>
+  </div>`;
+  sheet.classList.add('open');
+  $('#add-link-go').addEventListener('click', async () => {
+    const n = await db.importAll({ records: recs });
+    closeSheet();
+    sync.scheduleSync(2000);
+    toast(`Added · ${n} item${n === 1 ? '' : 's'} new or updated`);
+    location.hash = payload.open || '#/now';
+  }, { once: true });
+}
+
 function closeSheet() { stopDictation(); const s = $('#sheet'); s.classList.remove('open', 'is-peek'); s.innerHTML = ''; }
 
 // ── recorder sheet ──────────────────────────────────────────────────────
@@ -2868,6 +2904,7 @@ function queueRender(info) {
 }
 
 async function boot() {
+  const addLink = location.hash.startsWith('#add=');
   const backFromGoogle = google.consumeRedirect(); // back from Google's sign-in page (or a silent renewal)
   if (google.lastError) setTimeout(() => toast(`Google sign-in failed: ${google.lastError}`), 800);
   applyTheme(getTheme());
@@ -2890,6 +2927,7 @@ async function boot() {
     el.setAttribute('aria-label', `Sync: ${s.message}`);
   });
   window.addEventListener('hashchange', () => { setSide(false); const box = $('#capture-results'); if (box) { box.hidden = true; } render(); });
+  if (addLink) takeAddLink();
   await render();
   sync.initSync();
   autosync.start((r) => {
