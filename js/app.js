@@ -495,7 +495,7 @@ function roomBig(room) {
   const short = (n) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(1)}Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : n >= 1e3 ? `₹${(n / 1e3).toFixed(0)}k` : `₹${Math.round(n)}`);
   switch (room.id) {
     case 'career': { const n = db.list('jobs').filter((j) => !isDone(j) && j.data.status !== 'to apply').length; return [String(n), n === 1 ? 'active application' : 'active applications']; }
-    case 'money': { const v = sumOf('accounts', 'value'); return v ? [short(v), 'invested'] : [String(db.list('loans').length), 'loans tracked']; }
+    case 'money': { const a = sumOf('accounts', 'value'); const l = sumOf('loans', 'outstanding'); return a || l ? [short(a - l), 'net worth'] : ['0', 'accounts tracked']; }
     case 'health': {
       const moods = db.list('days').filter((r) => r.data.mood && diffDays(t0, parseDay(r.data.date)) < 30).map((r) => Number(r.data.mood));
       if (moods.length) return [(moods.reduce((x, y) => x + y, 0) / moods.length).toFixed(1), 'avg mood · 30 days'];
@@ -1305,7 +1305,11 @@ function roomDashboard(room) {
     }
     case 'money': {
       const invested = sumOf('accounts', 'value'); const loans = sumOf('loans', 'outstanding');
-      out.push(bigNums([['invested', inr(invested)], ['loans', inr(loans), loans ? 'warn-t' : '']]));
+      out.push(bigNums([['net worth', inr(invested - loans)], ['assets', inr(invested)], ['loans & cards', inr(loans), loans ? 'warn-t' : '']]));
+      const owners = {};
+      for (const a of db.list('accounts')) { const o = a.data.owner || 'unassigned'; owners[o] = (owners[o] || 0) + (Number(a.data.value) || 0); }
+      const ownerRows = Object.entries(owners).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([o, value]) => ({ label: { me: 'Mine', spouse: 'Spouse', joint: 'Joint' }[o] || 'Unassigned', value }));
+      if (ownerRows.length > 1) out.push(card('By person', hbars(ownerRows, { fmt: inr, total: invested })));
       const kinds = {};
       for (const a of db.list('accounts')) kinds[a.data.kind || 'other'] = (kinds[a.data.kind || 'other'] || 0) + (Number(a.data.value) || 0);
       const rows = Object.entries(kinds).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label: label[0].toUpperCase() + label.slice(1), value }));
