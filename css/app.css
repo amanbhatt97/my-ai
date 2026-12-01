@@ -1454,3 +1454,5 @@ body.no-ask .toast { bottom: calc(env(safe-area-inset-bottom) + 20px); }
 }
 .hub-page { margin-top: 4px; }
 @media (min-width: 1000px) { .side { height: 100vh !important; max-height: none; } }
+.bignums { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.bn b { font-size: clamp(28px, 8vw, 40px); white-space: nowrap; }

@@ -6,7 +6,7 @@
 
 export const ROOMS = [
   { id: 'career', icon: 'career', name: 'Career', color: '#5856D6', modules: ['jobs', 'targets', 'currentjob', 'wins', 'office'], extra: [{ name: 'From Gmail', href: '#/inbox' }] },
-  { id: 'money', icon: 'money', name: 'Money', color: '#34C759', modules: ['accounts', 'loans', 'insurance', 'tax'] },
+  { id: 'money', icon: 'money', name: 'Money', color: '#34C759', modules: ['accounts', 'loans', 'networth', 'insurance', 'tax'] },
   { id: 'health', icon: 'health', name: 'Health', color: '#FF2D55', modules: ['healthprofile', 'medical', 'medicines', 'healthlog', 'emergency'] },
   { id: 'people', icon: 'people', name: 'People', color: '#FF9500', modules: ['people', 'favours'] },
   { id: 'home', icon: 'home', name: 'Home & things', color: '#30B0C7', modules: ['vehicles', 'documents', 'possessions', 'home', 'maintenance', 'contacts'] },

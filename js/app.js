@@ -495,7 +495,7 @@ function roomBig(room) {
   const short = (n) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(1)}Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : n >= 1e3 ? `₹${(n / 1e3).toFixed(0)}k` : `₹${Math.round(n)}`);
   switch (room.id) {
     case 'career': { const n = db.list('jobs').filter((j) => !isDone(j) && j.data.status !== 'to apply').length; return [String(n), n === 1 ? 'active application' : 'active applications']; }
-    case 'money': { const a = sumOf('accounts', 'value'); const l = sumOf('loans', 'outstanding'); return a || l ? [short(a - l), 'net worth'] : ['0', 'accounts tracked']; }
+    case 'money': { const a = assetsTotal(); const l = sumOf('loans', 'outstanding'); return a || l ? [short(a - l), 'net worth'] : ['0', 'accounts tracked']; }
     case 'health': {
       const moods = db.list('days').filter((r) => r.data.mood && diffDays(t0, parseDay(r.data.date)) < 30).map((r) => Number(r.data.mood));
       if (moods.length) return [(moods.reduce((x, y) => x + y, 0) / moods.length).toFixed(1), 'avg mood · 30 days'];
@@ -1157,6 +1157,9 @@ async function viewJournal() {
 // ── LIFE (all modules) ─────────────────────────────────────────────────
 // ── LIFE: 8 rooms ───────────────────────────────────────────────────────
 const sumOf = (mod, k) => db.list(mod).reduce((n, r) => n + (Number(r.data[k]) || 0), 0);
+// accounts count in net worth unless "Count in net worth" is unticked (older items have no tick: counted)
+const isCounted = (a) => a.data.counted !== false;
+const assetsTotal = () => db.list('accounts').filter(isCounted).reduce((n, r) => n + (Number(r.data.value) || 0), 0);
 const inr = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 function roomReminders(room) {
   return reminders().filter((x) => room.modules.includes(x.r.module));
@@ -1168,7 +1171,7 @@ function roomKpis(room) {
       const jobs = db.list('jobs');
       return [['Active applications', jobs.filter((j) => !isDone(j) && j.data.status !== 'to apply').length], ['Interviews', jobs.filter((j) => j.data.status === 'interview').length]];
     }
-    case 'money': return [['Invested', inr(sumOf('accounts', 'value'))], ['Loans outstanding', inr(sumOf('loans', 'outstanding'))]];
+    case 'money': return [['Invested', inr(assetsTotal())], ['Loans outstanding', inr(sumOf('loans', 'outstanding'))]];
     case 'health': return [['Medical records', n('medical')], ['Medicines', n('medicines')]];
     case 'people': return [['People', n('people')], ['Favours open', db.list('favours').filter((f) => !f.data.done).length]];
     case 'home': return [['Vehicles', n('vehicles')], ['Documents', n('documents')]];
@@ -1304,16 +1307,20 @@ function roomDashboard(room) {
       break;
     }
     case 'money': {
-      const invested = sumOf('accounts', 'value'); const loans = sumOf('loans', 'outstanding');
+      const invested = assetsTotal(); const loans = sumOf('loans', 'outstanding');
+      const uncounted = db.list('accounts').filter((a) => !isCounted(a) && Number(a.data.value));
       out.push(bigNums([['net worth', inr(invested - loans)], ['assets', inr(invested)], ['loans & cards', inr(loans), loans ? 'warn-t' : '']]));
       const owners = {};
-      for (const a of db.list('accounts')) { const o = a.data.owner || 'unassigned'; owners[o] = (owners[o] || 0) + (Number(a.data.value) || 0); }
+      for (const a of db.list('accounts').filter(isCounted)) { const o = a.data.owner || 'unassigned'; owners[o] = (owners[o] || 0) + (Number(a.data.value) || 0); }
       const ownerRows = Object.entries(owners).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([o, value]) => ({ label: { me: 'Mine', spouse: 'Spouse', joint: 'Joint' }[o] || 'Unassigned', value }));
       if (ownerRows.length > 1) out.push(card('By person', hbars(ownerRows, { fmt: inr, total: invested })));
       const kinds = {};
-      for (const a of db.list('accounts')) kinds[a.data.kind || 'other'] = (kinds[a.data.kind || 'other'] || 0) + (Number(a.data.value) || 0);
+      for (const a of db.list('accounts').filter(isCounted)) kinds[a.data.kind || 'other'] = (kinds[a.data.kind || 'other'] || 0) + (Number(a.data.value) || 0);
       const rows = Object.entries(kinds).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label: label[0].toUpperCase() + label.slice(1), value }));
       if (rows.length) out.push(card('Where your money is', hbars(rows, { fmt: inr, total: invested })));
+      const snaps = db.list('networth').filter((r) => r.data.month).sort((a, b) => a.data.month.localeCompare(b.data.month)).slice(-12);
+      if (snaps.length > 1) out.push(card('Net worth by month', vbars(snaps.map((r) => ({ label: (() => { const [y, m] = r.data.month.split('-').map(Number); return `${new Date(y, (m || 1) - 1, 1).toLocaleDateString('en-IN', { month: 'short' })} ’${String(y).slice(2)}`; })(), value: Math.round(((Number(r.data.assets) || 0) - (Number(r.data.liabilities) || 0)) / 1e5 * 10) / 10 })), { caption: 'Net worth in lakh' })));
+      if (uncounted.length) out.push(card('Not counted in net worth', `<ul class="simple">${uncounted.map((a) => `<li><a href="#/r/${a.id}"><span class="l"><span>${esc(a.data.name)}</span></span><span class="r">${inr(Number(a.data.value) || 0)}</span></a></li>`).join('')}</ul>`));
       break;
     }
     case 'health': {

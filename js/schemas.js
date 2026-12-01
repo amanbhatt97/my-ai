@@ -203,7 +203,7 @@ export const MODULES = [
   },
   {
     id: 'accounts', name: 'Investments & accounts', group: 'Money', title: 'name',
-    fields: [f('name', 'Name', 'text', { req: true }), f('kind', 'Type', 'select', { options: ['bank', 'mutual fund', 'stocks', 'EPF', 'PPF', 'NPS', 'FD', 'RD', 'emergency fund', 'forex', 'gold', 'crypto', 'other'] }), f('value', 'Current value', 'money'), f('owner', 'Owner', 'select', { options: ['me', 'spouse', 'joint'] }), f('where', 'Held with', 'text'), f('last4', 'Account no. (last 4)', 'secret4'), f('asOf', 'Value as of', 'date'), f('nominee', 'Nominee', 'text'), f('maturity', 'Maturity date', 'date', { remind: 30, maxOverdue: 30 }), notes],
+    fields: [f('name', 'Name', 'text', { req: true }), f('kind', 'Type', 'select', { options: ['bank', 'mutual fund', 'stocks', 'EPF', 'PPF', 'NPS', 'FD', 'RD', 'emergency fund', 'forex', 'cash', 'gold', 'crypto', 'other'] }), f('value', 'Current value', 'money'), f('counted', 'Count in net worth', 'check', { def: true }), f('owner', 'Owner', 'select', { options: ['me', 'spouse', 'joint'] }), f('where', 'Held with', 'text'), f('last4', 'Account no. (last 4)', 'secret4'), f('asOf', 'Value as of', 'date'), f('nominee', 'Nominee', 'text'), f('maturity', 'Maturity date', 'date', { remind: 30, maxOverdue: 30 }), notes],
   },
   {
     id: 'loans', name: 'Loans & EMIs', group: 'Money', title: 'name',
