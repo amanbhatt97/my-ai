@@ -208,7 +208,7 @@ function parseRoute() {
 const go = (hash) => { location.hash = hash; };
 
 const VIEWS = {
-  now: viewNow, plan: viewPlan, journal: viewJournal, life: viewLife,
+  now: viewNow, hub: viewHub, plan: viewPlan, journal: viewJournal, life: viewLife,
   m: viewModule, new: viewNew, r: viewRecord, search: viewSearch, settings: viewSettings, trash: viewTrash,
   links: viewLinks, setup: viewSetup, progress: viewProgress, inbox: viewInbox, t: viewLife, room: viewRoom, review: viewReview, 'drive-travel': viewDriveTravel,
 };
@@ -280,7 +280,7 @@ function splitFor() {
 }
 function routeDepth({ name, parts }) {
   if (['now', 'plan', 'search', 'life'].includes(name)) return 0;
-  if (name === 'room') return 1;
+  if (name === 'room' || name === 'hub') return 1;
   if (name === 'm') return 2;
   if (name === 'r') return parts[1] ? 4 : 3;
   if (name === 'new') return 4;
@@ -544,7 +544,7 @@ function roomTrend(room) {
   return weeks;
 }
 
-async function viewNow() {
+async function dashData() {
   const t = todayStr();
   const now = new Date();
   const t0 = startOfToday();
@@ -652,68 +652,66 @@ async function viewNow() {
   const googleCta = !setUp ? '<a class="sg-quiet sg-cta" href="#/settings">Add your Google client ID in Settings to connect.</a>'
     : !connected ? '<button type="button" class="sg-cta" data-action="google-connect">Connect Google ›</button>' : '';
 
-  return `<section class="sg-hero" aria-label="Today">
-    <div class="sg-count">
-      <span class="sg-n">${pad2(todayOpen)}</span>
-      <span class="sg-n-labels"><span>OPEN TODAY</span>${lateN ? `<span class="hot">${pad2(lateN)} LATE</span>` : '<span>ON TRACK</span>'}</span>
-    </div>
-    <div class="sg-day">
-      <div class="sg-hours" aria-hidden="true">${hours}</div>
-      <div class="sg-hours-legend"><span>00</span><span>NOW ${hhmm(now)}${firstToday ? ` · NEXT ${hhmm(new Date(firstToday.at))}` : ''}</span><span>24</span></div>
-    </div>
+  gmailCount = (await gmail.suggestions()).length;
+  const nextTitle = next[0] ? `${nextLabel(next[0])} · ${next[0].title}` : '';
+  const panels = {
+    calendar: { title: 'Calendar', line: next.length ? `${next.length} coming up · next ${nextTitle}` : (connected ? 'Nothing scheduled' : 'Connect Google to see it'),
+      html: `<div class="sg-head"><span>NEXT 7 DAYS</span>${connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : ''}</div>
+      <div class="wk-strip">${strip}</div>
+      ${next.length ? `<ol class="sg-time">${evs.slice(0, 12).map((e, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="sg-t">${esc(nextLabel(e))}</span><i></i><a href="${esc(e.href)}"${e.ext ? ' target="_blank" rel="noopener"' : ''}>${esc(e.title)}</a></li>`).join('')}</ol>` : '<p class="sg-quiet">Nothing scheduled.</p>'}
+      ${googleCta}` },
+    reminders: { title: 'Reminders', line: comingRems[0] ? `${titleOf(comingRems[0].r)} · ${softLabel(comingRems[0].label)} in ${comingRems[0].days}d${comingRems.length > 1 ? ` · +${comingRems.length - 1}` : ''}` : 'Nothing in the next 3 weeks',
+      html: `<div class="sg-head"><span>NEXT 3 WEEKS</span><span>${connected ? 'ALERTS ON GOOGLE CALENDAR' : 'IN THIS APP'}</span></div>
+      ${comingRems.length ? `<ul class="rm-list">${rems.filter((x) => x.days >= 0 && x.days <= 21).sort((x, y) => x.days - y.days).map((x) => `<li><a href="#/r/${x.r.id}"><span>${esc(titleOf(x.r))}</span><em>${esc(x.label)}</em></a><b>${x.days === 0 ? 'TODAY' : x.days === 1 ? 'TMRW' : `${x.days}D`}</b></li>`).join('')}</ul>` : '<p class="sg-quiet">No renewals, birthdays or deadlines in the next 3 weeks.</p>'}
+      <p class="sg-brief rm-brief">${brief.html}</p>` },
+    goals: { title: 'Goals', line: goals.length ? `${goals.length} active · ${goals[0].data.title} ${Math.round(Number(goals[0].data.progress) || 0)}%` : 'No active goals',
+      html: `<div class="sg-head"><span>ACTIVE</span><a class="sg-link" href="#/m/goals">EDIT ›</a></div>
+      ${goals.length ? `<ul class="gl-list">${db.list('goals').filter((g) => !isDone(g) && g.data.status !== 'paused').sort((x, y) => HZ.indexOf(x.data.horizon || 'year') - HZ.indexOf(y.data.horizon || 'year')).map(goalRow).join('')}</ul>` : '<p class="sg-quiet">No active goals yet.</p>'}
+      <form class="sg-add" data-form="goal-add" autocomplete="off"><span class="sg-box dashed" aria-hidden="true">+</span><label class="sr-only" for="goal-add-t">New goal</label><input id="goal-add-t" name="t" type="text" placeholder="Add a goal — “run 5k this month”" enterkeyhint="done"></form>` },
+    gmail: { title: 'Gmail', line: gmailCount ? `${gmailCount} job email${gmailCount === 1 ? '' : 's'} to review` : jobEmails[0] ? `${jobEmails[0].company} · ${(jobEmails[0].status || '').toLowerCase()}` : (connected ? 'No job emails yet' : 'Connect Google to see it'),
+      html: `<div class="sg-head"><span>JOB EMAILS</span><a class="sg-link" href="#/inbox">${gmailCount ? `${gmailCount} TO REVIEW ›` : 'INBOX ›'}</a></div>
+      <div class="pp-row">${pipe.map(([st, n]) => `<span><b>${n}</b><em>${st.toUpperCase()}</em></span>`).join('')}</div>
+      ${jobEmails.length ? `<ul class="ml-list">${jobs.flatMap((j) => (j.data.emails || []).map((m) => ({ ...m, company: j.data.company, jid: j.id }))).sort((x, y) => String(y.date).localeCompare(String(x.date))).slice(0, 15).map(mailRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'No job emails found yet.' : 'Job emails appear here once Google is connected.'}</p>`}` },
+    drive: { title: 'Drive', line: dr.files[0] ? `${dr.files[0].name} · ${ago(dr.files[0].modified).toLowerCase()} ago` : (connected ? 'Recent files after next sync' : 'Connect Google to see it'),
+      html: `<div class="sg-head"><span>RECENTLY CHANGED</span><a class="sg-link" href="https://drive.google.com/drive/recent" target="_blank" rel="noopener">OPEN DRIVE ›</a></div>
+      ${dr.files.length ? `<ul class="fl-list">${dr.files.map(fileRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'Recent files appear after the next sync.' : 'Your recent Drive files appear here once Google is connected.'}</p>`}` },
+    areas: { title: 'Life areas', line: (() => { const late = ROOMS.filter((r) => roomReminders(r).some((x) => x.days < 0)); return late.length ? `${ROOMS.length} areas · ${late.map((r) => r.name).join(', ')} late` : `${ROOMS.length} areas · all on track`; })(),
+      html: `<div class="sg-head"><span>EVERYTHING YOU TRACK</span><span>${pad2(ROOMS.length)}</span></div><div class="sg-grid">${cells}</div>` },
+  };
+  return { todayOpen, lateN, next, nextTitle, rows, setUp, connected, panels, pad2 };
+}
+
+const HUB = ['calendar', 'reminders', 'goals', 'gmail', 'drive', 'areas'];
+
+async function viewNow() {
+  const d = await dashData();
+  const shown = d.rows.slice(0, 5);
+  const more = d.rows.length - shown.length;
+  return `<section class="mn-hero" aria-label="Today">
+    <span class="mn-n">${d.pad2(d.todayOpen)}</span>
+    <span class="mn-sub"><span>${d.todayOpen === 1 ? 'THING' : 'THINGS'} TODAY${d.lateN ? ` · <b>${d.lateN} LATE</b>` : ''}</span>${d.nextTitle ? `<span class="mn-next">Next: ${esc(d.nextTitle)}</span>` : ''}</span>
   </section>
 
-  <div class="dash-grid">
-    <section class="sg-sec dg-todo" aria-label="To do">
-      <div class="sg-head"><span>TO DO</span><span>${pad2(rows.length)}</span></div>
-      <ul class="sg-list">${rows.join('')}</ul>
-      <form class="sg-add" data-form="home-add" autocomplete="off">
-        <span class="sg-box dashed" aria-hidden="true">+</span>
-        <label class="sr-only" for="home-add-t">New task</label>
-        <input id="home-add-t" name="t" type="text" placeholder="${setUp ? 'Add a task — with a time it goes to Google Calendar' : 'Add a task'}" enterkeyhint="done">
-      </form>
-      <a class="sg-more" href="#/m/tasks">All tasks ›</a>
-    </section>
+  <section class="sg-sec mn-todo" aria-label="To do">
+    <ul class="sg-list">${shown.join('')}</ul>
+    <form class="sg-add" data-form="home-add" autocomplete="off">
+      <span class="sg-box dashed" aria-hidden="true">+</span>
+      <label class="sr-only" for="home-add-t">New task</label>
+      <input id="home-add-t" name="t" type="text" placeholder="Add a task" enterkeyhint="done">
+    </form>
+    ${more > 0 ? `<a class="sg-more" href="#/m/tasks">+${more} more ›</a>` : ''}
+  </section>
 
-    <section class="sg-sec" aria-label="Calendar">
-      <div class="sg-head"><span>CALENDAR · 7 DAYS</span>${connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : ''}</div>
-      <div class="wk-strip">${strip}</div>
-      ${next.length ? `<ol class="sg-time">${next.map((e, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="sg-t">${esc(nextLabel(e))}</span><i></i><a href="${esc(e.href)}"${e.ext ? ' target="_blank" rel="noopener"' : ''}>${esc(e.title)}</a></li>`).join('')}</ol>` : '<p class="sg-quiet">Nothing scheduled.</p>'}
-      ${googleCta}
-    </section>
+  <nav class="mn-hub" aria-label="Everything else">
+    ${HUB.map((k) => { const p = d.panels[k]; return `<a class="mn-line" href="#/hub/${k}"><span class="mn-k">${esc(p.title)}</span><span class="mn-v">${esc(p.line)}</span><span class="mn-go" aria-hidden="true">›</span></a>`; }).join('')}
+  </nav>`;
+}
 
-    <section class="sg-sec" aria-label="Reminders">
-      <div class="sg-head"><span>REMINDERS · 3 WEEKS</span><span>${connected ? 'ON GOOGLE CALENDAR' : 'IN THIS APP'}</span></div>
-      ${comingRems.length ? `<ul class="rm-list">${comingRems.map((x) => `<li><a href="#/r/${x.r.id}"><span>${esc(titleOf(x.r))}</span><em>${esc(x.label)}</em></a><b>${x.days === 1 ? 'TMRW' : `${x.days}D`}</b></li>`).join('')}</ul>` : '<p class="sg-quiet">No renewals, birthdays or deadlines in the next 3 weeks.</p>'}
-      <p class="sg-brief rm-brief">${brief.html}</p>
-    </section>
-
-    <section class="sg-sec" aria-label="Goals">
-      <div class="sg-head"><span>GOALS</span><a class="sg-link" href="#/m/goals">ALL ›</a></div>
-      ${goals.length ? `<ul class="gl-list">${goals.map(goalRow).join('')}</ul>` : '<p class="sg-quiet">No active goals yet.</p>'}
-      <form class="sg-add" data-form="goal-add" autocomplete="off">
-        <span class="sg-box dashed" aria-hidden="true">+</span>
-        <label class="sr-only" for="goal-add-t">New goal</label>
-        <input id="goal-add-t" name="t" type="text" placeholder="Add a goal — “run 5k this month”" enterkeyhint="done">
-      </form>
-    </section>
-
-    <section class="sg-sec" aria-label="Gmail">
-      <div class="sg-head"><span>GMAIL · JOBS</span>${gmailCount ? `<a class="sg-link" href="#/inbox">${gmailCount} TO REVIEW ›</a>` : '<a class="sg-link" href="#/inbox">INBOX ›</a>'}</div>
-      <div class="pp-row">${pipe.map(([st, n]) => `<span><b>${n}</b><em>${st.toUpperCase()}</em></span>`).join('')}</div>
-      ${jobEmails.length ? `<ul class="ml-list">${jobEmails.map(mailRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'No job emails found yet.' : 'Job emails appear here once Google is connected.'}</p>`}
-    </section>
-
-    <section class="sg-sec" aria-label="Drive">
-      <div class="sg-head"><span>DRIVE · RECENT</span><a class="sg-link" href="https://drive.google.com/drive/recent" target="_blank" rel="noopener">OPEN ›</a></div>
-      ${dr.files.length ? `<ul class="fl-list">${dr.files.slice(0, 5).map(fileRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'Recent files appear after the next sync.' : 'Your recent Drive files appear here once Google is connected.'}</p>`}
-    </section>
-  </div>
-
-  <section class="sg-sec" aria-label="Everything you track">
-    <div class="sg-head"><span>EVERYTHING YOU TRACK</span><span>${pad2(ROOMS.length)}</span></div>
-    <div class="sg-grid">${cells}</div>
-  </section>`;
+async function viewHub(key) {
+  if (!HUB.includes(key)) return emptyState('Unknown page.', '#/now', 'Back home');
+  const d = await dashData();
+  const p = d.panels[key];
+  return `${header(p.title, { back: { name: 'Home', href: '#/now' } })}<section class="hub-page">${p.html}</section>`;
 }
 
 function fileKind(mime = '') {

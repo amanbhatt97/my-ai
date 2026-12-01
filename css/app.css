@@ -1434,3 +1434,23 @@ body.no-ask .toast { bottom: calc(env(safe-area-inset-bottom) + 20px); }
   .shell { display: block; padding-left: var(--side-w); }
   .side { position: fixed; top: 0; left: 0; bottom: 0; width: var(--side-w); height: auto; }
 }
+
+/* ── minimal Home: count, to do, six one-line doors ──────────────────── */
+.mn-hero { display: flex; align-items: flex-end; gap: 18px; padding: 34px 0 6px; }
+.mn-n { font: 400 clamp(96px, 28vw, 140px)/0.78 var(--display); letter-spacing: -0.065em; }
+.mn-sub { display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; min-width: 0; }
+.mn-sub > span:first-child { font: 500 11px var(--mono); letter-spacing: 0.14em; color: var(--muted); }
+.mn-sub b { font-weight: 500; color: var(--accent); }
+.mn-next { font-size: 14px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mn-todo { margin-top: 36px; }
+.mn-hub { margin-top: 44px; border-top: 1px solid var(--line); }
+.mn-line { display: grid; grid-template-columns: 112px minmax(0, 1fr) 16px; align-items: center; gap: 12px; min-height: 56px; border-bottom: 1px solid var(--line); color: var(--text); }
+.mn-k { font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.mn-v { font-size: 14.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mn-go { color: var(--dim); font-size: 18px; text-align: right; }
+.mn-line:hover .mn-v, .mn-line:hover .mn-go { color: var(--text); }
+@media (min-width: 1000px) {
+  main > .mn-hero, main > .mn-todo, main > .mn-hub { max-width: 760px; }
+}
+.hub-page { margin-top: 4px; }
+@media (min-width: 1000px) { .side { height: 100vh !important; max-height: none; } }
