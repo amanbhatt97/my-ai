@@ -85,3 +85,12 @@ export async function toggleTravelled(id) {
   await db.remove(id);
   return rec;
 }
+
+// Your most recently changed Drive files (names and links only), cached for the dashboard.
+export async function refreshRecent() {
+  const files = await api({ q: "trashed = false and mimeType != 'application/vnd.google-apps.folder'", orderBy: 'modifiedTime desc', pageSize: '6' });
+  const out = { at: new Date().toISOString(), files: files.slice(0, 6).map((f) => ({ id: f.id, name: f.name, mime: f.mimeType, modified: f.modifiedTime, link: f.webViewLink || '' })) };
+  await db.kvSet('driveRecent', out);
+  return out;
+}
+export async function cachedRecent() { return (await db.kvGet('driveRecent', null)) || { at: null, files: [] }; }

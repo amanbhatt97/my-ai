@@ -42,6 +42,7 @@ export async function run({ onlyIfStale = false } = {}) {
       } catch (e) { out.errors.push(`Gmail: ${e.message}`); }
     }
     if (google.hasToken(google.SCOPES.drive)) {
+      try { await drive.refreshRecent(); } catch (e) { out.errors.push(`Drive: ${e.message}`); }
       try {
         for (const p of await drive.scan()) {
           if (!drive.existing(p)) { await drive.importPlace(p, p.travelled); out.places++; }

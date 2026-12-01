@@ -619,6 +619,39 @@ async function viewNow() {
     </a>`;
   }).join('');
 
+  // calendar: the next 7 days as a strip, how many things each day holds
+  const week = Array.from({ length: 7 }, (_, i) => { const d = new Date(t0); d.setDate(d.getDate() + i); return d; });
+  const perDay = (d) => evs.filter((e) => new Date(e.at).toDateString() === d.toDateString()).length
+    + allTasks.filter((r) => r.data.status !== 'done' && r.data.due === dayKey(d) && !r.data.time).length
+    + rems.filter((x) => x.days === diffDays(d, t0)).length;
+  const strip = week.map((d, i) => { const n = perDay(d); return `<span class="wk-day ${i === 0 ? 'today' : ''}"><em>${d.toLocaleDateString('en-IN', { weekday: 'narrow' })}</em><b>${d.getDate()}</b><i>${n ? '•'.repeat(Math.min(n, 3)) : '·'}</i></span>`; }).join('');
+
+  // reminders: renewals, birthdays and deadlines in the next 3 weeks
+  const comingRems = rems.filter((x) => x.days > 0 && x.days <= 21).sort((x, y) => x.days - y.days).slice(0, 5);
+
+  // goals: active ones, nearest horizon first
+  const HZ = ['week', 'month', 'quarter', 'year', 'life'];
+  const goals = db.list('goals').filter((g) => !isDone(g) && g.data.status !== 'paused')
+    .sort((x, y) => HZ.indexOf(x.data.horizon || 'year') - HZ.indexOf(y.data.horizon || 'year')).slice(0, 5);
+  const goalRow = (g) => {
+    const pct = Math.max(0, Math.min(100, Number(g.data.progress) || 0));
+    return `<li class="gl-row"><a class="gl-title" href="#/r/${g.id}">${esc(g.data.title)}</a><span class="gl-hz">${esc((g.data.horizon || 'year').toUpperCase())}</span>
+      <span class="gl-bar" role="img" aria-label="${pct}% done"><i style="width:${pct}%"></i></span>
+      <span class="gl-ctl"><button type="button" class="gl-step" data-action="goal-step" data-id="${g.id}" data-d="-10" aria-label="Less progress on ${esc(g.data.title)}">−</button><span class="gl-pct">${pct}%</span><button type="button" class="gl-step" data-action="goal-step" data-id="${g.id}" data-d="10" aria-label="More progress on ${esc(g.data.title)}">+</button></span></li>`;
+  };
+
+  // gmail: the job pipeline plus the latest job emails
+  const jobs = db.list('jobs');
+  const jobEmails = jobs.flatMap((j) => (j.data.emails || []).map((m) => ({ ...m, company: j.data.company, jid: j.id }))).sort((x, y) => String(y.date).localeCompare(String(x.date))).slice(0, 3);
+  const pipe = ['applied', 'screening', 'interview', 'offer'].map((st) => [st, jobs.filter((j) => j.data.status === st).length]);
+  const mailRow = (m) => `<li class="ml-row"><a href="#/r/${m.jid}"><b>${esc(m.company || '')}</b><span>${esc(m.subject || '')}</span></a><em>${esc((m.status || '').toUpperCase())}</em></li>`;
+
+  // drive: recently changed files
+  const dr = await drive.cachedRecent();
+  const fileRow = (f) => `<li class="fl-row"><a href="${esc(f.link || '#')}" target="_blank" rel="noopener"><span class="fl-kind">${esc(fileKind(f.mime))}</span><span class="fl-name">${esc(f.name)}</span><em>${esc(ago(f.modified))}</em></a></li>`;
+  const googleCta = !setUp ? '<a class="sg-quiet sg-cta" href="#/settings">Add your Google client ID in Settings to connect.</a>'
+    : !connected ? '<button type="button" class="sg-cta" data-action="google-connect">Connect Google ›</button>' : '';
+
   return `<section class="sg-hero" aria-label="Today">
     <div class="sg-count">
       <span class="sg-n">${pad2(todayOpen)}</span>
@@ -630,8 +663,8 @@ async function viewNow() {
     </div>
   </section>
 
-  <div class="sg-cols">
-    <section class="sg-sec" aria-label="To do">
+  <div class="dash-grid">
+    <section class="sg-sec dg-todo" aria-label="To do">
       <div class="sg-head"><span>TO DO</span><span>${pad2(rows.length)}</span></div>
       <ul class="sg-list">${rows.join('')}</ul>
       <form class="sg-add" data-form="home-add" autocomplete="off">
@@ -642,11 +675,38 @@ async function viewNow() {
       <a class="sg-more" href="#/m/tasks">All tasks ›</a>
     </section>
 
-    <section class="sg-sec" aria-label="Next">
-      <div class="sg-head"><span>NEXT</span>${setUp ? (connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : '<button type="button" class="sg-link" data-action="google-connect">CONNECT GOOGLE</button>') : ''}</div>
+    <section class="sg-sec" aria-label="Calendar">
+      <div class="sg-head"><span>CALENDAR · 7 DAYS</span>${connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : ''}</div>
+      <div class="wk-strip">${strip}</div>
       ${next.length ? `<ol class="sg-time">${next.map((e, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="sg-t">${esc(nextLabel(e))}</span><i></i><a href="${esc(e.href)}"${e.ext ? ' target="_blank" rel="noopener"' : ''}>${esc(e.title)}</a></li>`).join('')}</ol>` : '<p class="sg-quiet">Nothing scheduled.</p>'}
-      <div class="sg-head sg-head-gap"><span>THIS WEEK</span><button type="button" class="sg-link" data-action="ask-brief">MORE</button></div>
-      <p class="sg-brief">${brief.html}</p>
+      ${googleCta}
+    </section>
+
+    <section class="sg-sec" aria-label="Reminders">
+      <div class="sg-head"><span>REMINDERS · 3 WEEKS</span><span>${connected ? 'ON GOOGLE CALENDAR' : 'IN THIS APP'}</span></div>
+      ${comingRems.length ? `<ul class="rm-list">${comingRems.map((x) => `<li><a href="#/r/${x.r.id}"><span>${esc(titleOf(x.r))}</span><em>${esc(x.label)}</em></a><b>${x.days === 1 ? 'TMRW' : `${x.days}D`}</b></li>`).join('')}</ul>` : '<p class="sg-quiet">No renewals, birthdays or deadlines in the next 3 weeks.</p>'}
+      <p class="sg-brief rm-brief">${brief.html}</p>
+    </section>
+
+    <section class="sg-sec" aria-label="Goals">
+      <div class="sg-head"><span>GOALS</span><a class="sg-link" href="#/m/goals">ALL ›</a></div>
+      ${goals.length ? `<ul class="gl-list">${goals.map(goalRow).join('')}</ul>` : '<p class="sg-quiet">No active goals yet.</p>'}
+      <form class="sg-add" data-form="goal-add" autocomplete="off">
+        <span class="sg-box dashed" aria-hidden="true">+</span>
+        <label class="sr-only" for="goal-add-t">New goal</label>
+        <input id="goal-add-t" name="t" type="text" placeholder="Add a goal — “run 5k this month”" enterkeyhint="done">
+      </form>
+    </section>
+
+    <section class="sg-sec" aria-label="Gmail">
+      <div class="sg-head"><span>GMAIL · JOBS</span>${gmailCount ? `<a class="sg-link" href="#/inbox">${gmailCount} TO REVIEW ›</a>` : '<a class="sg-link" href="#/inbox">INBOX ›</a>'}</div>
+      <div class="pp-row">${pipe.map(([st, n]) => `<span><b>${n}</b><em>${st.toUpperCase()}</em></span>`).join('')}</div>
+      ${jobEmails.length ? `<ul class="ml-list">${jobEmails.map(mailRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'No job emails found yet.' : 'Job emails appear here once Google is connected.'}</p>`}
+    </section>
+
+    <section class="sg-sec" aria-label="Drive">
+      <div class="sg-head"><span>DRIVE · RECENT</span><a class="sg-link" href="https://drive.google.com/drive/recent" target="_blank" rel="noopener">OPEN ›</a></div>
+      ${dr.files.length ? `<ul class="fl-list">${dr.files.slice(0, 5).map(fileRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'Recent files appear after the next sync.' : 'Your recent Drive files appear here once Google is connected.'}</p>`}
     </section>
   </div>
 
@@ -654,6 +714,22 @@ async function viewNow() {
     <div class="sg-head"><span>EVERYTHING YOU TRACK</span><span>${pad2(ROOMS.length)}</span></div>
     <div class="sg-grid">${cells}</div>
   </section>`;
+}
+
+function fileKind(mime = '') {
+  if (/document/.test(mime)) return 'DOC';
+  if (/spreadsheet|excel|csv/.test(mime)) return 'SHEET';
+  if (/presentation|powerpoint/.test(mime)) return 'SLIDES';
+  if (/pdf/.test(mime)) return 'PDF';
+  if (/image/.test(mime)) return 'IMG';
+  return 'FILE';
+}
+function ago(iso) {
+  if (!iso) return '';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 6e4);
+  if (m < 60) return `${Math.max(1, m)}M`;
+  if (m < 1440) return `${Math.round(m / 60)}H`;
+  return `${Math.round(m / 1440)}D`;
 }
 
 // ── suggestions: small nudges based on what's in the app ───────────────
@@ -2011,7 +2087,7 @@ async function openAsk(question) {
   const aEl = sheet.querySelector('.ask-a');
   const sEl = sheet.querySelector('.ask-src');
   {
-    if (q === BRIEF_Q) { const b = localBrief(); aEl.innerHTML = b.html; if (b.ids.length) sEl.innerHTML = `<div class="list">${b.ids.slice(0, 5).map((id) => row(db.get(id), { showModule: true })).join('')}</div>`; return; }
+    if (q === BRIEF_Q || /^(brief( me)?|summary|summari[sz]e|what'?s (up|on)|my week|this week)\b/i.test(q)) { const b = localBrief(); aEl.innerHTML = b.html; if (b.ids.length) sEl.innerHTML = `<div class="list">${b.ids.slice(0, 5).map((id) => row(db.get(id), { showModule: true })).join('')}</div>`; return; }
     // no assistant (or offline): fall back to what plain search can find
     const words = q.toLowerCase().replace(/[?]/g, '').split(/\W+/).filter((w) => w.length >= 3 && !/^(what|when|where|which|does|have|kya|kab|kaun|kahan|mera|meri|mere|the|and|for|this|that|with|from|about|tell|show)$/.test(w));
     const hits = db.all().filter((r) => MODULE[r.module]).map((r) => {
@@ -2200,6 +2276,13 @@ document.addEventListener('click', async (e) => {
       const label = await db.undo();
       toast(label ? `${label}: undone` : 'Nothing to undo');
       render();
+      break;
+    }
+    case 'goal-step': {
+      const g = db.get(id); if (!g) break;
+      const p = Math.max(0, Math.min(100, (Number(g.data.progress) || 0) + Number(el.dataset.d)));
+      await db.update(id, p >= 100 ? { progress: 100, status: 'achieved' } : { progress: p });
+      if (p >= 100) toast(`Goal achieved: ${g.data.title}`, { undo: true });
       break;
     }
     case 'task-toggle': {
@@ -2603,6 +2686,15 @@ document.addEventListener('submit', async (e) => {
       form.elements.q.blur();
       if (assistant.isQuestion(q)) { openAsk(q); return; }
       openQuickAdd('tasks', q);
+    } else if (kind === 'goal-add') {
+      let t = form.elements.t.value.trim();
+      if (!t) return;
+      let horizon = 'year';
+      const hm = t.match(/\b(?:this|next)?\s*(week|month|quarter|year)\b/i) || t.match(/\b(weekly|monthly|yearly)\b/i);
+      if (hm) { horizon = hm[1].toLowerCase().replace(/ly$/, '').replace('week', 'week'); if (horizon === 'month' || horizon === 'week' || horizon === 'quarter' || horizon === 'year') t = t.replace(hm[0], '').replace(/\s{2,}/g, ' ').trim(); }
+      form.elements.t.value = '';
+      await db.create('goals', { title: t, horizon, status: 'active', progress: 0 });
+      toast(`Goal added · ${horizon}`, { undo: true });
     } else if (kind === 'home-add') {
       const raw = form.elements.t.value.trim();
       if (!raw) return;
