@@ -649,14 +649,16 @@ async function dashData() {
   // drive: recently changed files
   const dr = await drive.cachedRecent();
   const fileRow = (f) => `<li class="fl-row"><a href="${esc(f.link || '#')}" target="_blank" rel="noopener"><span class="fl-kind">${esc(fileKind(f.mime))}</span><span class="fl-name">${esc(f.name)}</span><em>${esc(ago(f.modified))}</em></a></li>`;
+  // Connect shows only the first time (or if Google asks again); after that renewal is automatic
   const googleCta = !setUp ? '<a class="sg-quiet sg-cta" href="#/settings">Add your Google client ID in Settings to connect.</a>'
-    : !connected ? '<button type="button" class="sg-cta" data-action="google-connect">Connect Google ›</button>' : '';
+    : connected ? '' : (!google.wasConnected() || google.needsReconnect()) ? '<button type="button" class="sg-cta" data-action="google-connect">Connect Google once ›</button>' : '<p class="sg-quiet">Reconnecting to Google automatically…</p>';
 
   gmailCount = (await gmail.suggestions()).length;
+  const linked = connected || google.wasConnected();
   const nextTitle = next[0] ? `${nextLabel(next[0])} · ${next[0].title}` : '';
   const panels = {
-    calendar: { title: 'Calendar', line: next.length ? `${next.length} coming up · next ${nextTitle}` : (connected ? 'Nothing scheduled' : 'Connect Google to see it'),
-      html: `<div class="sg-head"><span>NEXT 7 DAYS</span>${connected ? '<button type="button" class="sg-link" data-action="google-sync">SYNC</button>' : ''}</div>
+    calendar: { title: 'Calendar', line: next.length ? `${next.length} coming up · next ${nextTitle}` : (linked ? 'Nothing scheduled' : 'Connect Google once to see it'),
+      html: `<div class="sg-head"><span>NEXT 7 DAYS</span>${connected ? '<span>AUTO-SYNCED</span>' : ''}</div>
       <div class="wk-strip">${strip}</div>
       ${next.length ? `<ol class="sg-time">${evs.slice(0, 12).map((e, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="sg-t">${esc(nextLabel(e))}</span><i></i><a href="${esc(e.href)}"${e.ext ? ' target="_blank" rel="noopener"' : ''}>${esc(e.title)}</a></li>`).join('')}</ol>` : '<p class="sg-quiet">Nothing scheduled.</p>'}
       ${googleCta}` },
@@ -668,11 +670,11 @@ async function dashData() {
       html: `<div class="sg-head"><span>ACTIVE</span><a class="sg-link" href="#/m/goals">EDIT ›</a></div>
       ${goals.length ? `<ul class="gl-list">${db.list('goals').filter((g) => !isDone(g) && g.data.status !== 'paused').sort((x, y) => HZ.indexOf(x.data.horizon || 'year') - HZ.indexOf(y.data.horizon || 'year')).map(goalRow).join('')}</ul>` : '<p class="sg-quiet">No active goals yet.</p>'}
       <form class="sg-add" data-form="goal-add" autocomplete="off"><span class="sg-box dashed" aria-hidden="true">+</span><label class="sr-only" for="goal-add-t">New goal</label><input id="goal-add-t" name="t" type="text" placeholder="Add a goal — “run 5k this month”" enterkeyhint="done"></form>` },
-    gmail: { title: 'Gmail', line: gmailCount ? `${gmailCount} job email${gmailCount === 1 ? '' : 's'} to review` : jobEmails[0] ? `${jobEmails[0].company} · ${(jobEmails[0].status || '').toLowerCase()}` : (connected ? 'No job emails yet' : 'Connect Google to see it'),
+    gmail: { title: 'Gmail', line: gmailCount ? `${gmailCount} job email${gmailCount === 1 ? '' : 's'} to review` : jobEmails[0] ? `${jobEmails[0].company} · ${(jobEmails[0].status || '').toLowerCase()}` : (linked ? 'No job emails yet' : 'Connect Google once to see it'),
       html: `<div class="sg-head"><span>JOB EMAILS</span><a class="sg-link" href="#/inbox">${gmailCount ? `${gmailCount} TO REVIEW ›` : 'INBOX ›'}</a></div>
       <div class="pp-row">${pipe.map(([st, n]) => `<span><b>${n}</b><em>${st.toUpperCase()}</em></span>`).join('')}</div>
       ${jobEmails.length ? `<ul class="ml-list">${jobs.flatMap((j) => (j.data.emails || []).map((m) => ({ ...m, company: j.data.company, jid: j.id }))).sort((x, y) => String(y.date).localeCompare(String(x.date))).slice(0, 15).map(mailRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'No job emails found yet.' : 'Job emails appear here once Google is connected.'}</p>`}` },
-    drive: { title: 'Drive', line: dr.files[0] ? `${dr.files[0].name} · ${ago(dr.files[0].modified).toLowerCase()} ago` : (connected ? 'Recent files after next sync' : 'Connect Google to see it'),
+    drive: { title: 'Drive', line: dr.files[0] ? `${dr.files[0].name} · ${ago(dr.files[0].modified).toLowerCase()} ago` : (linked ? 'Recent files after next sync' : 'Connect Google once to see it'),
       html: `<div class="sg-head"><span>RECENTLY CHANGED</span><a class="sg-link" href="https://drive.google.com/drive/recent" target="_blank" rel="noopener">OPEN DRIVE ›</a></div>
       ${dr.files.length ? `<ul class="fl-list">${dr.files.map(fileRow).join('')}</ul>` : `<p class="sg-quiet">${connected ? 'Recent files appear after the next sync.' : 'Your recent Drive files appear here once Google is connected.'}</p>`}` },
     areas: { title: 'Life areas', line: (() => { const late = ROOMS.filter((r) => roomReminders(r).some((x) => x.days < 0)); return late.length ? `${ROOMS.length} areas · ${late.map((r) => r.name).join(', ')} late` : `${ROOMS.length} areas · all on track`; })(),
@@ -1435,6 +1437,13 @@ function renderSide() {
     </div>`;
 }
 let gmailCount = 0;
+// only leave the page for a silent renewal when nothing would be lost
+function maybeRenewGoogle() {
+  if (!google.wasConnected() || google.hasToken(google.SCOPES.calendar)) return;
+  const busy = formDirty || recorder || dictation || $('#sheet')?.classList.contains('open')
+    || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.value);
+  if (!busy) google.silentRenew();
+}
 let refocusHomeAdd = false;
 function clearCapture() {
   const inp = document.querySelector('form.capture input'); if (inp) { inp.value = ''; inp.blur(); }
@@ -2551,7 +2560,7 @@ document.addEventListener('click', async (e) => {
       const err = google.storedError();
       if (err) add(false, 'Last Google sign-in error', err);
       const tok = google.tokenInfo();
-      if (!tok || tok.expiresIn <= 0) add(false, 'Not signed in to Google right now', 'Tap Connect Google on Home, then run this check again.');
+      if (!tok || tok.expiresIn <= 0) add(false, 'Not signed in to Google right now', 'Open Calendar from Home and tap “Connect Google once”, then run this check again.');
       else {
         add(true, `Signed in (${tok.expiresIn} min left)`, tok.scopes.map((x) => x.split('/').pop()).join(', '));
         const probe = async (name, url, scope) => {
@@ -2859,12 +2868,16 @@ function queueRender(info) {
 }
 
 async function boot() {
-  google.consumeRedirect(); // back from Google's sign-in page
+  const backFromGoogle = google.consumeRedirect(); // back from Google's sign-in page (or a silent renewal)
   if (google.lastError) setTimeout(() => toast(`Google sign-in failed: ${google.lastError}`), 800);
   applyTheme(getTheme());
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(getTheme()));
   await db.init();
-  google.prepare(); // load Google sign-in early so the popup can open instantly on tap
+  // load Google sign-in early so the popup can open instantly on tap; then, if you connected before
+  // and the 1-hour token has run out, renew it silently so everything keeps syncing by itself
+  google.prepare().then(() => maybeRenewGoogle());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') maybeRenewGoogle(); });
+  setInterval(() => { if (document.visibilityState === 'visible') maybeRenewGoogle(); }, 5 * 60000);
   db.onChange((info) => {
     if (info.type !== 'sync') sync.scheduleSync();
     if (info.rec && info.type !== 'sync' && gcal.isEligible(info.rec.module)) gcal.enqueue(info.rec.id).then(() => gcal.flush());
@@ -2884,6 +2897,8 @@ async function boot() {
     if (n) toast(`Synced from Google · ${n} new`);
     queueRender();
   });
+  // a fresh token just arrived: catch up now rather than waiting for the next tick
+  if (backFromGoogle) setTimeout(() => autosync.run().then(() => queueRender()), 300);
   retryPending();
   window.addEventListener('online', retryPending);
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
