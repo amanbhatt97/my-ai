@@ -1309,6 +1309,7 @@ function roomDashboard(room) {
       break;
     }
     case 'money': {
+      out.push(pasteLinkBox());
       const invested = assetsTotal(); const loans = sumOf('loans', 'outstanding');
       const uncounted = db.list('accounts').filter((a) => !isCounted(a) && Number(a.data.value));
       out.push(bigNums([['net worth', inr(invested - loans)], ['assets', inr(invested)], ['loans & cards', inr(loans), loans ? 'warn-t' : '']]));
@@ -1393,7 +1394,7 @@ async function viewRoom(id) {
     + (id === 'health' ? db.list('days').filter((d) => d.data.mood).length + db.list('habits').length : 0);
   return `<div class="dash" style="--c:${room.color}"><div class="dash-body">
   ${header(room.name, { back: { name: 'Home', href: '#/now' }, kicker: `<span class="tile-ico sm" style="--c:${room.color}">${icon(room.icon || 'life', 13)}</span>`, actions: `<button type="button" class="icon-btn" data-action="room-add" data-m="${main}" aria-label="Add to ${esc(room.name)}">${icon('plus', 18)}</button>` })}
-  ${total ? roomDashboard(room) : `<section class="vcard start"><p class="start-text">${esc(HINTS[main] || `Nothing in ${room.name} yet.`)}</p><button type="button" class="btn primary" data-action="room-add" data-m="${main}">Add your first</button></section>`}
+  ${!total && id === 'money' ? pasteLinkBox() : ''}${total ? roomDashboard(room) : `<section class="vcard start"><p class="start-text">${esc(HINTS[main] || `Nothing in ${room.name} yet.`)}</p><button type="button" class="btn primary" data-action="room-add" data-m="${main}">Add your first</button></section>`}
   ${room.modules.filter((m) => db.list(m).length).map((m) => {
     const list = sortRecords(MODULE[m], db.list(m)).slice(0, 4);
     const n = db.list(m).length;
@@ -1918,6 +1919,8 @@ async function viewSettings() {
       <button type="button" class="btn ghost" data-action="export">Export JSON</button>
       <label class="btn ghost">Import JSON<input type="file" accept="application/json" data-action="import" hidden></label>
     </div>
+    <span class="label" style="margin-top:18px">Update link</span>
+    ${pasteLinkBox()}
   </section>`;
 }
 
@@ -2138,13 +2141,17 @@ function localBrief() {
   return { html: lines.length ? lines.join('<br>') : 'Nothing urgent this week. Enjoy it.', ids: [...new Set(ids)] };
 }
 
+function pasteLinkBox() {
+  return `<form class="paste-link" data-form="paste-link" autocomplete="off"><label class="sr-only" for="paste-link-t">Paste an update link</label><input id="paste-link-t" name="t" type="text" inputmode="url" placeholder="Paste an update link from your assistant"><button type="submit" class="btn small">Add</button></form>`;
+}
+
 // ── one-tap add from a link: #add=<compressed records> ─────────────────
 // The data is in the link's fragment, which browsers never send to the server.
 // It's removed from the address bar at once, and nothing is added until you confirm.
-async function takeAddLink() {
-  const m = location.hash.match(/^#add=([A-Za-z0-9_-]+)$/);
-  if (!m) return;
-  history.replaceState(null, '', location.pathname + '#/now');
+async function takeAddLink(pasted = '') {
+  const m = (pasted || location.hash).trim().match(/#add=([A-Za-z0-9_-]+)\s*$/);
+  if (!m) { if (pasted) toast('That isn’t an update link. Copy the whole link and try again.'); return; }
+  if (!pasted) history.replaceState(null, '', location.pathname + '#/now');
   let payload;
   try {
     const bin = Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -2592,7 +2599,8 @@ document.addEventListener('click', async (e) => {
       add(!!id, id ? 'Client ID is saved on this device' : 'No client ID on this device', id ? `${id.slice(0, 14)}…` : 'Paste it above and press Save.');
       const mode = google.signInMode();
       add(true, mode === 'popup' ? 'Sign-in opens in a popup' : 'Sign-in goes to Google’s page and comes back', mode === 'popup' ? '' : `This needs ${google.redirectUri()} under Authorized redirect URIs.`);
-      add(true, 'This page’s address', location.origin + location.pathname);
+      add(true, 'Redirect address this device sends to Google', google.redirectUri());
+      add(true, 'It must be listed, exactly, under Authorised redirect URIs of the client above', 'console.cloud.google.com → APIs & Services → Credentials → your Web client');
       const err = google.storedError();
       if (err) add(false, 'Last Google sign-in error', err);
       const tok = google.tokenInfo();
@@ -2740,6 +2748,10 @@ document.addEventListener('submit', async (e) => {
       form.elements.q.blur();
       if (assistant.isQuestion(q)) { openAsk(q); return; }
       openQuickAdd('tasks', q);
+    } else if (kind === 'paste-link') {
+      const t = form.elements.t.value;
+      form.elements.t.value = '';
+      await takeAddLink(t);
     } else if (kind === 'goal-add') {
       let t = form.elements.t.value.trim();
       if (!t) return;

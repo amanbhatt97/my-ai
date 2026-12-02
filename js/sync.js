@@ -145,6 +145,18 @@ export async function syncNow() {
     const device = await db.kvGet('device', 'Device');
     let changed = false;
 
+    // 0. inbox: items your assistant left on the 'inbox' branch (plain JSON, in your private repo).
+    //    They're merged here, then saved encrypted like everything else, and the inbox branch is deleted.
+    try {
+      const inbox = await api('/contents/inbox.json?ref=inbox');
+      if (inbox.status !== 404 && inbox.body && inbox.body.content) {
+        const payload = JSON.parse(b64ToUtf8(inbox.body.content));
+        const n = await db.importAll({ records: (payload.records || []).filter((r) => r && typeof r.id === 'string' && r.module && r.data) });
+        await api('/git/refs/heads/inbox', { method: 'DELETE' }).catch(() => {});
+        if (n) { changed = true; setStatus('busy', `Added ${n} item${n === 1 ? '' : 's'} from your assistant…`); }
+      }
+    } catch (e) { console.warn('inbox', e); }
+
     // 1. pull anything that changed remotely
     for (const dir of ['records', 'history']) {
       for (const file of await listDir(api, c, dir)) {
